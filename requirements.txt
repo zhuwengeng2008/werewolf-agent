@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+openai
+numpy
+Pillow
+scikit-learn
+joblib
+werewolf-agent-build-sdk==0.0.4

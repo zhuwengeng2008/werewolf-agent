@@ -1,0 +1,441 @@
+David_Mattiness｜策略开关与安全回退指南
+==========================================================
+
+维护版本：R17.1 预言家夜间时序安全版 · 2026-11-30
+适用六人比赛仓库。本文记录实际源码中的开关，不是推荐把所有参数重置为默认值。生产已设置的值必须以魔搭当前配置为准；除本次拟发布的新增功能外，不主动改变它们。回退是事故隔离手段，不是发布验收的替代品。
+
+1. 发生异常时怎么做
+----------------------------------------------------------
+
+1. 先暂停新比赛或等待当前局结束，保存房间号、回放、Agent 日志、发布 commit、相关开关值和时间。不要复制含 API Key、Token 的环境变量全集。
+2. 确认是哪一类问题：错误报验、错误归票、错误用药、狼人泄漏、队友切割、模型超时，还是请求协议错误。优先只定位一项功能，不将单场合理误判直接等同于代码故障。
+3. 如果下面有独立开关，在魔搭应用的实际运行环境变量中改这一项，保存并重新部署。必须在新局验证，不要在局内切换；已有药剂、投票或假查验缓存不会因开关变化而撤销。仅修改本机 PowerShell 的 $env: 不会改变远端容器。
+4. 如果没有独立开关，停止继续比赛，按已核验的版本差异做最小回退。保留安全性修复；不要随意删规则或恢复可能泄漏身份的旧提示词。
+5. 检查服务健康、配置是否生效以及合法动作。若需要源代码回退，只使用明确的 Git 提交或验收过的逆向补丁；不 git reset --hard、不强推、不 git add .。
+
+2. 当前精细策略的开关
+----------------------------------------------------------
+
+以下“缺省”指 R17.1 源码在变量未设置时的值，不代表线上正在使用该值。以下回退值使用准确的字符串（有的用 off，有的用 0）。修改后重启部署，别把这些值混用。
+
+2.1 平民（R08–R12）
+
+  首日早位不无依据点狼 R08
+    环境变量：VILLAGER_OPENING_DISCIPLINE
+    缺省：on
+    局部回退值：off
+    注意事项：恢复普通发言路径；同时不再走 R12 首发具体救人猜测追问。不会撤销历史声明校验。
+
+  人数危险提示、历史对跳与平票承接、三四人集火表水 R09
+    环境变量：VILLAGER_CRISIS_DISCIPLINE
+    缺省：on
+    局部回退值：off
+    注意事项：关闭这组危机上下文和相关发言；R12 的独立公开归票 Board 仍可运行。
+
+  第四日实验性自动换票 R09
+    环境变量：VILLAGER_TERMINAL_VOTE
+    缺省：off
+    局部回退值：off
+    注意事项：需要 R09 危机快照且满足末轮条件。未获真实收益证据，不开启。
+
+  同一对象相反报验比较及自身反证 R10
+    环境变量：VILLAGER_REPORT_DUEL
+    缺省：on
+    局部回退值：off
+    注意事项：关闭同对象专门比较及其兜底分支，公共报验解析修复仍保留。
+
+  不同对象报验、条件世界线、反查杀兜底 R11
+    环境变量：VILLAGER_SPLIT_REPORT
+    缺省：on
+    局部回退值：off
+    注意事项：关闭不同对象比较；与 R10 独立，且 R11 在存在 R10 专门对抗时让其优先。
+
+  公开票向表、归票可行性、集火表水及新反查杀兜底 R12
+    环境变量：VILLAGER_PUBLIC_COORDINATION
+    缺省：on
+    局部回退值：off
+    注意事项：同时撤销本模块的历史错票指控纠正、定向说服、首发具体救人猜测追问。基础实票审计修复不撤销。
+
+
+2.2 平民（此前的细粒度策略）
+
+  单一自称预言家报查杀且公开归票一致时的优先票/发言锚点
+    环境变量：VILLAGER_COHERENT_SEER_VOTE
+    缺省：1
+    局部回退值：0
+    注意事项：关闭该优先分支及相应快路径；仍有其他报验、身份反证和投票规则。历史代理评估多用 0，不等同线上值。
+
+  无有效模型票时尊重单一查杀
+    环境变量：VILLAGER_RESPECT_SINGLE_CHECK
+    缺省：1
+    局部回退值：0
+    注意事项：关闭单查杀应急票及依附的早位获救猜测备选。并不关闭所有预言家判断。
+
+  公共历史票型双标审计
+    环境变量：VILLAGER_PUBLIC_VOTE_AUDIT
+    缺省：1
+    局部回退值：0
+    注意事项：关闭这一专门风险分和相应发言/投票；其他已结算实票证据仍保留。
+
+  单一报验者软保护
+    环境变量：VILLAGER_SEER_GUARD
+    缺省：1
+    局部回退值：0
+    注意事项：取消对模型误投单一声明者的专门替换；不是撤销其他软保护。
+
+  无模型、无强独立证据时的金水软保护
+    环境变量：VILLAGER_FALLBACK_SOFT_GOLD
+    缺省：1
+    局部回退值：0
+    注意事项：只影响应急弱证据分支，不能把金水变成已认证好人。
+
+  有明确证据的本地优先发言模板
+    环境变量：VILLAGER_ACTIONABLE_SPEECH
+    缺省：1
+    局部回退值：0
+    注意事项：关闭调用处的优先发言分支；开局、遗言、危机、超时等其他本地发言并不会全部关闭。
+
+  实验性更积极的平民投票快速模式
+    环境变量：VILLAGER_VOTE_FAST_MODE
+    缺省：0
+    局部回退值：0
+    注意事项：关闭可选提前跳过模型的分支；正常强证据快路径及超时兜底仍存在。
+
+
+2.3 预言家、女巫
+
+  双查杀时择优归票、已验好人支持的同分对跳择优 R14
+    环境变量：GOOD_TEAM_COORDINATION
+    缺省：on
+    局部回退值：off
+    注意事项：预言家与女巫共享此开关。没有只关闭“双查杀择优”的独立开关。真实查验、原角色投票逻辑仍保留。
+
+  女巫自身份反证、条件共同狼候选、过时主票改判、公开归票说明 R14
+    环境变量：GOOD_TEAM_COORDINATION
+    缺省：on
+    局部回退值：off
+    注意事项：同时关闭两神职新增归票。不影响平民 R12 Board；R15 独立使用已记录的公开事件，不依赖 R14 发言/投票功能开启。
+
+  女巫第二夜严格4:2票型条件用毒 R15
+    环境变量：WITCH_STRATEGIC_MEDICINE
+    缺省：on
+    局部回退值：off
+    注意事项：仅撤销本轮新增“原本不用药→条件用毒”分支，保留旧首救、旧高置信度用药、旧平票毒杀以及毒药真实回执修复。
+
+  预言家首日金水简短公开
+    环境变量：SEER_FIRST_DAY_GOLD_MODE
+    缺省：brief
+    局部回退值：hold
+    注意事项：关闭“仅有首日金水即主动简短披露”这一条件。真查杀、对跳、集火、遗言等其他公开条件仍有效。
+
+  预言家本地快速选择查验
+    环境变量：SEER_SKILL_SELECTION_MODE
+    缺省：fast
+    局部回退值：fast
+    注意事项：如果之前曾手动切成 llm，恢复 fast 关闭模型验人试验；fast 本身无单独禁用开关。不要未经验证切到 llm 来替代 fast，可能增延迟。
+
+  预言家技能回包实验
+    环境变量：SEER_SKILL_WIRE_MODE
+    缺省：result_only
+    局部回退值：result_only
+    注意事项：dual 是历史兼容实验，不是策略提升，不应为了退化问题启用。
+
+
+2.4 狼人
+
+  R13 主动/反制型动态悍跳
+    环境变量：WOLF_TEAM_TACTICS
+    缺省：off
+    局部回退值：off
+    注意事项：以下全部 R13 子战术同用总开关，无单项独立开关。
+
+  R13 冲锋及退水后的票向复核
+    环境变量：WOLF_TEAM_TACTICS
+    缺省：off
+    局部回退值：off
+    注意事项：关闭整个自适应系统，不是只关闭冲锋。
+
+  R13 条件倒钩、最终投队友授权
+    环境变量：WOLF_TEAM_TACTICS
+    缺省：off
+    局部回退值：off
+    注意事项：关闭后恢复普通队友票保护。
+
+  R13 深水具体表水、夜间战术建议
+    环境变量：WOLF_TEAM_TACTICS
+    缺省：off
+    局部回退值：off
+    注意事项：关闭新深水计划，不关闭旧狼人角色正常发言。
+
+  R13 假查验账本、第二日续报、遗言一致性
+    环境变量：WOLF_TEAM_TACTICS
+    缺省：off
+    局部回退值：off
+    注意事项：不在进行中的假身份局中切换；等待该局结束。
+
+  R08 旧版机会型悍跳
+    环境变量：WOLF_FAKE_SEER_MODE
+    缺省：off
+    局部回退值：off
+    注意事项：opportunistic 会排斥 R13 adaptive。若 R13 已启用，保持旧开关 off；关闭 R13 时也不要重新开启旧实验。
+
+
+R13 若已按之前指示设置 WOLF_TEAM_TACTICS=adaptive，此次 R16 不改变该生产值。若只是部署代码而未设置 adaptive，则仍是旧狼策略。开关不能代替实战验收。
+
+2.5 公共推理、模型传输与诊断
+
+  共享证据上下文
+    环境变量：WEREWOLF_SHARED_INTEL
+    缺省：1
+    回退值：0
+    范围和影响：停止应用层公共上下文及其附属 Bayes/CSP 注入和 core shadow；不禁用各角色内部独立事件记录、R12/R14/R15 策略。属于大范围改变，不应首先尝试。
+
+  贝叶斯提示词辅助
+    环境变量：WEREWOLF_BAYES_MODE
+    缺省：off
+    回退值：off
+    范围和影响：on 注入，shadow 只计算并记日志；非经校准概率。
+
+  CSP 约束提示词辅助
+    环境变量：WEREWOLF_CSP_MODE
+    缺省：off
+    回退值：off
+    范围和影响：on 注入，shadow 只观测，不直接替换技能或投票。
+
+  统一行动价值影子诊断
+    环境变量：WEREWOLF_CORE_SHADOW
+    缺省：off
+    回退值：off
+    范围和影响：shadow 只记录诊断，不执行替代票。
+
+  影子诊断中的终局价值计算
+    环境变量：WEREWOLF_CORE_SHADOW_VALUE
+    缺省：未设置（非1）
+    回退值：0
+    范围和影响：只有主影子开关为 shadow 才有意义。
+
+  iFlow 直接传输
+    环境变量：WEREWOLF_IFLOW_TRANSPORT_MODE
+    缺省：off
+    回退值：off
+    范围和影响：speech 仅 discuss，all 扩展多个阶段，off 恢复原 SDK 路径。切换可能影响响应时延，先保存已验证配置。
+
+  iFlow 直接传输思考
+    环境变量：WEREWOLF_IFLOW_THINKING
+    缺省：off
+    回退值：off
+    范围和影响：只影响直接传输路径，不改原 SDK 模型设置。
+
+  本地静态诊断动作
+    环境变量：DIAG_STATIC_ACTIONS
+    缺省：0
+    回退值：0
+    范围和影响：生产永远保持0，不用静态输出来冒充模型性能。
+
+
+WEREWOLF_SHARED_INTEL_CHARS、WEREWOLF_IFLOW_TIMEOUT_S、WOLF_LLM_TIMEOUT_S、WOLF_ACTION_TIMEOUT_S、WITCH_DISCUSS_TIMEOUT_S、VILLAGER_VOTE_TIMEOUT_S、VILLAGER_DISCUSS_TIMEOUT_S、SEER_DISCUSS_TIMEOUT_S 是上下文长度或等待预算，不是某项策略的回退开关。不要同时更改这些预算，否则不能归因。SDK真实线程并发上限（进程4、角色2）、迟到结果隔离没有环境变量回退开关。R16 自动换刀的三版候选均未通过零旧胜转败门槛，未合入正式源码；WOLF_PRECISE_KNIFE 不存在于本正式版本，不可用它开启失败策略。R06/R06.1/R06.2 和 R07 未合入本正式版本；WEREWOLF_SDK_REQUEST_POLICY、VILLAGER_VOTE_PROMPT_MODE、WEREWOLF_WOLF_COALITION 在 R16 正式源码中无对应实现，设置它们不能撤回或启用策略。
+
+2.6 R17 预言家带队发言
+
+  R17 预言家证据反驳、金水归票协作（共同开关）
+    环境变量：SEER_R17_LEADERSHIP
+    缺省/启用值：on
+    关闭值：off
+    依赖：GOOD_TEAM_COORDINATION=on，合法前两日公开快照与自身正式查验。首日金水暂定归票还需 SEER_FIRST_DAY_GOLD_MODE=brief、唯一旧证据最高候选、金水与另一席公开支持、条件票数可达及目标最近直接发言存在可核对矛盾。
+    局部回退：两种新增发言增强一起关闭，不能分别独立关闭；off 恢复 R16 的原披露、发言与主票记录路径。R14 协同仍可独立开启，R16 夜刀、R15 药物回执、旧查验回执/幂等/合法性及其他安全修复保留。
+    注意：新话术只说明正式查验或当时收到的公开记录；归票是暂定推断、非强制。真报验不会因为关闭 R17 被关闭。R17 三版自动改验均否决，无 SEER_R17_INFORMATION 生产开关；保持 R16 原查验路径。真实语言说服与线上胜率未证实。
+
+
+3. 代码级修复：没有独立开关的功能
+----------------------------------------------------------
+
+  R04 主票解析：引语、否定、条件、历史票、改票与合法名单
+    单独回退办法：无环境开关
+    处置原则：保留解析安全修复。如确定是新解析错误，用精确源码差异和专项测试修正，避免恢复整个旧解析器。
+
+  R04/R08 狼人公开身份泄漏防护、私聊隔离、应用层共享前缀屏蔽、已发送发言记账
+    单独回退办法：无环境开关
+    处置原则：不关闭。若发生误拦截，修订命中的语法边界；不得为追求发言性能恢复私有信息。
+
+  R05 旧单边计划失效、跨局/超时安全与并发控制
+    单独回退办法：无环境开关
+    处置原则：先保留，不以放开安全限制换取响应或速度。
+
+  R08 自身份反证、查验数量约束、遗言历史事实化、弱救人线索、单边未发言保护
+    单独回退办法：无统一独立开关
+    处置原则：部分优先级由第2.2节旧开关控制，但不是整个 R08 回退。原则上只修明确误判分支。
+
+  R10 空回执、个人推测与正式报验解析区分
+    单独回退办法：无环境开关
+    处置原则：VILLAGER_REPORT_DUEL=off 不撤销公共解析修复。
+
+  R12 只用已结算实票进行双标审计、删除无依据的历史解释
+    单独回退办法：无独立开关
+    处置原则：VILLAGER_PUBLIC_VOTE_AUDIT=0 可关闭特定审计策略，但不会恢复旧数据提取。
+
+  女巫旧首夜救人、旧高证据毒杀、旧平票补毒、救药确认/库存、同夜幂等
+    单独回退办法：无环境开关
+    处置原则：R15 保留这些既有能力。不要用 WITCH_STRATEGIC_MEDICINE=off 误认为禁用所有用药。
+
+  R15 明确毒药回执 女巫毒了X号 的效果确认
+    单独回退办法：无独立开关
+    处置原则：属协议修复，策略回退后仍应保留，防止药物库存错误。
+
+  R16 夜刀歧义自刀防护、已提交夜刀与迟到私聊一致性
+    单独回退办法：无环境开关
+    处置原则：保留明确的合法自刀及正常非自身刀口、原夜刀优先级与幂等。若确定是合法指令误拦截，用精确差异修复，不开启模糊自刀。
+
+  真实预言家回执校验、查验幂等、正式 HTTP 输出、合法动作过滤、跨局重置、身份图片与真实角色隔离
+    单独回退办法：无独立开关
+    处置原则：不以关闭为常规回退。需要修正时必须重新进行全部 Python3.9 接口和行为回归。
+
+
+4. 源码回退与版本追踪
+----------------------------------------------------------
+
+以下是历史验收目标的 Git tree，不是 commit ID。用 git rev-parse "HEAD^{tree}" 对照；不能把 tree 直接传给 git revert。
+
+  R08
+    Git tree：747e8ef0808b86a6f2c18686dff641df6f5d4770
+    主要内容：平民开局、报验/遗言、狼隐私
+
+  R09
+    Git tree：52ff7f75ed8a0119e6ea2f4d1b739014af381228
+    主要内容：历史证据承接、人数危机
+
+  R10
+    Git tree：fc0ee7212fab463a173ddc5379ea4cb3d6ad5d44
+    主要内容：同对象报验对抗、公共解析
+
+  R11
+    Git tree：b3e5c7f5969bda8315395f9f7b91f9e30e7a0bb4
+    主要内容：不同对象报验比较
+
+  R12
+    Git tree：591f9ddae8194d39a135cfcc0749fc81e8565fe2
+    主要内容：质疑、说服、公开归票
+
+  R13
+    Git tree：5262ef4ade659df8b18a0e3e2cae8d51550e2a8b
+    主要内容：狼队战术与假世界线
+
+  R14
+    Git tree：f34a21101061c9261c2ea2363c4fbde90b38b9a1
+    主要内容：双神职协同归票
+
+  R15
+    Git tree：c4083b9263d5adf1d2ce6add14a428ddb9a3904a
+    主要内容：第二夜用毒策略与毒药回执
+
+  R16
+    Git tree：ac1e421b5e5a3a7fbb79484ba2218f705c5a52da
+    主要内容：歧义自刀拦截与已提交夜刀一致性；自动换刀策略未通过发布验收
+
+  R17 带队发言版
+    Git tree：见 R17 MANIFEST.json 的 target_tree（不在本文件自引用哈希）
+    主要内容：真实报验反驳、首日条件归票；自动改验未通过发布验收
+
+
+各累积安装包可能跳过中间提交，所以用户仓库未必存在每个历史 tree 对应的 commit。不能凭版本号猜父提交，也不要回退整个累计版本来处理一个能独立关闭的功能。
+
+已提交的单次更新怎么回退
+
+仅在最后一个提交就是要撤回的更新、没有后续改动、父提交确认为前一版时使用。先在本机 PowerShell 检查：
+
+cd "$env:USERPROFILE\Desktop\David_Mattiness"
+git branch --show-current
+git status --short
+git log -2 --oneline
+git rev-parse "HEAD^{tree}"
+git rev-parse "HEAD~1^{tree}"
+git diff --quiet HEAD --
+$LASTEXITCODE
+
+必须确认 master、跟踪文件无变化（最后输出0）、HEAD 与准备撤回的版本完全匹配、父 tree 为预期版本，再执行 git revert --no-edit HEAD。检查回退后的 tree 与预期完全相符，执行必要的本机专项测试，经发布确认后 git push origin master，魔搭重新部署。若出现合并冲突，不继续推送，保留现场请开发者处理。不要把未知 commit、远端地址或令牌贴到聊天中。
+
+已安装但尚未提交的补丁怎么撤回
+
+只对暂存区完全等于该包目标 tree、没有其他跟踪文件变化的情况，使用对应原始补丁，先执行 git apply --reverse --check --index "补丁实际路径"，检查成功后再 git apply --reverse --index "补丁实际路径"。核对 git write-tree 返回基准 tree。失败停止，不强制覆盖。用户无关的未跟踪文件、虚拟环境和备份不参与。
+
+5. 发布验收红线
+----------------------------------------------------------
+
+- 新版本必须通过实际 Python 3.9 和 SDK0.0.4 全量回归，不能只靠3.12语法或历史测试结果；保留全部旧测试，不删断言掩盖退化。
+- 必须针对真实行动而不是只检查提示词；使用固定前缀、合法可见信息、相同种子及对手的配对对照；保留失败试验和反例。
+- R15起额外要求最终未参与调试的固定测试组，整体和按对手/模型替身及时性划分的子组不降胜局，且没有一局旧版胜局转为新版败局，无新增非法动作、模型调用点或技能重复消耗。若新策略未通过，不能以“有回退开关”为理由发布。自刀/空刀压力样本独立记录，若未触发策略不宣称验证了其全部风险。
+- 代理评估不是正式真实模型比赛的非劣效证明。模型供应商速度、真实语言说服、隐藏敌方策略均可能改变结果。任何版本不承诺每一局都不输；缺少足够真实对照时明确标注证据边界。部署后只从正常比赛收集回放，未经用户授权不额外消耗API额度。
+- 下次新增策略时必须同步更新本文件（唯一维护源：docs/STRATEGY_ROLLBACK.txt；独立下载副本与其内容一致），写出准确开关、默认值、依赖、是否能细粒度撤回、不会被撤回的安全修复、验收版本和已知失败。不增加无意义的回退开关来掩盖未验证的策略。
+
+6. R17.1 预言家夜间时序安全修复（无独立开关）
+----------------------------------------------------------
+
+  功能名称：夜间合法时序证据、已结算实票及查验回执截断。
+  实际环境变量：无新增。
+  默认：无条件执行安全过滤；不存在启用值或关闭值。
+  依赖：现有座位独立 PublicCouncil 账本（记录不受 GOOD_TEAM_COORDINATION 开关影响）、SDK 0.0.4、合法请求及已确认回执。
+  覆盖：SEER_SKILL_SELECTION_MODE=fast 及 llm（含失败兜底），共享情报/Bayes/CSP 的预言家 skill 私验截止点；不修改其他角色的决策和开关。
+  现有 SEER_SKILL_SELECTION_MODE、SEER_R17_LEADERSHIP、GOOD_TEAM_COORDINATION、SEER_FIRST_DAY_GOLD_MODE 及模型、API、Bayes/CSP 生产值保持不变。关闭带队不会关闭时序安全。
+  原同夜提交缓存、回执绑定、冲突重试、合法候选约束均保留。没有新验人权重。
+  本轮两种首日接力/提前归票候选均未取得实际改票或胜负收益，未进入正式源码；不存在 SEER_R171_HANDOFF 或 SEER_R171_EARLY_LEAD 生产开关。
+  R17.1 目标 tree：本次 MANIFEST.json 的 target_tree。基准 R17 tree：6977942bece675208af9af8b0d1647c12671695a。
+  独立回退：无环境变量回退。只在已确认无后续提交、HEAD tree 为 R17.1 实际目标且父 tree 精确为上述 R17 时，按第4节 git revert 流程撤回本次独立提交；尚未提交按对应 UPDATE_FROM_R17.patch 的逆向预检/应用流程。回退将重新暴露本次修复的时序风险，需明确授权；R17及更早的历史修复保留。
+  安全与证据边界：第N夜不消费第N天及之后公开事件/查验，不把未结算或冲突票当有效实票。无可信 round 时沿用原 last_night_round 合同，完全缺失时不用历史证据；不声称已解决所有乱序、跨局、平台未公开协议或白天原有模型历史路径。
+
+7. R18.1 高级关系证据核心（仅影子评估）
+----------------------------------------------------------
+
+  功能：公共发言与结算实票的关系证据层；共票、相互支持/攻击、保护、前后立场变化、票向与实票差异、条件关键票、反事实换票、视角来源待核对、同标准异结论、报验声明、公开焦点与报验交叉关系。所有线索保留来源，派生关系共享原子证据；不输出身份概率，不把任何关系定为铁狼或铁好人。
+  环境变量：WEREWOLF_RELATION_SHADOW。
+  默认：off。启用值：shadow。关闭值：off（其他值均不启用）。没有 on 决策模式。
+  依赖：WEREWOLF_SHARED_INTEL 未关闭；正式座位独立账本及合法投票入口；仅平民、女巫、预言家。仅在有效投票响应之后运行。若同时启用 WEREWOLF_CORE_SHADOW=shadow，复用原单线程槽，先原分析后关系分析；不改变原 CORE_SHADOW_VALUE 含义。不启用关系影子时原影子行为保持不变。
+  开启后日志：[RELATION-SHADOW]（结构化公共线索；最多24条关系及对应来源，计数包含未展示关系）；分析异常只记类型 [RELATION-SHADOW-SKIP]。忙碌、无可靠快照、重复投票、过期游戏时不强求采样。无真实模型调用，不改变任何角色的动作、Prompt、权重或回执处理。
+  回退：设置 WEREWOLF_RELATION_SHADOW=off 后重新部署即可独立关闭新增影子；保留原 R04 影子、R17 带队、R17.1 夜间时序及更早安全修复。无须改动原模型、API Key、Bayes/CSP 或其他策略开关。
+  证据限制：仅窄语法显式发言、既有 public_vote_intent 的公开焦点（不是投票承诺）和已完成、全体有效实票与官方结算一致的票型；丢失、冲突、晚到或未完整结算时拒绝票型反事实。视角来源问题仅是未匹配到此前可见公开来源，不证明不存在来源。关系和票型行为的可核对性不等于身份真值。条件性票权成本固定他人实票，并非对未来反应的预测。公共前缀不读取其他角色底牌、私人技能回执、未来或当前未公开票。
+  R18.1 基准 tree：6d80c7771dc3c9a247b847affa59ebddbeac9ec2（R17.1）。目标 tree：本次 MANIFEST.json。若必须代码回退，在确认无后续提交、HEAD 及父 tree 精确对应本次与 R17.1 后，按第4节 git revert 流程；未提交的精确暂存补丁按 UPDATE_FROM_R171.patch 逆向预检和应用。优先使用独立开关。R18.2/R18.3 实际决策接入尚未实现。
+
+8. E04 证据归属与运行诊断增强（R18.1 独立工程修订）
+----------------------------------------------------------
+
+  基准 tree：b207a0bdd62ea7210e2a324b4158b6d4fa838364。目标 tree 见 E04 MANIFEST.json。
+  默认：没有新增环境变量。保留所有现有生产配置。仅修复明确命名的其他席位短报验归属；保留原始公开发言及既有全部真实私人回执规则。不会给报验新增可信身份，不改投票/技能权重；修复输入证据可能改变实际动作。不是通用中文语义理解，未处理所有转述/反语/历史纠正。
+  启动诊断：每次进程加载记录 [RUNTIME-VERSIONS]，仅 Python、赛事SDK、OpenAI、HTTPX版本；缺失或异常记 unknown，不输出密钥、地址、提示词、供应商错误原文。
+  关系报告：原 WEREWOLF_RELATION_SHADOW 开关及单槽、冻结视角不变。UTF-8载荷不超过1200字节仍使用 [RELATION-SHADOW]；较大报告使用 [RELATION-SHADOW-PART]，按完整SHA-256和1起始分段编号重组，每片原始600字节；原24条展示上限保留。日志传输丢片、跨局重置等会导致不完整报告，不能把缺片解释为无证据。独立工具 REASSEMBLE_RELATIONS.py 可恢复完整报告，拒绝校验失败或不完整组。
+  E04 通过实际Linux 3.9.25 / SDK0.0.4、312项回归及252组配对，0旧胜转败。测试范围内有工程证据与小幅代理收益，不能承诺实际胜率或逐局零退化。负责人已批准工程增强版不强制稳定击败上一代；战略版仍执行原标准。已知任何退化须停止发布。
+  回退：关系影子仍可独立设置 WEREWOLF_RELATION_SHADOW=off。证据归属与启动诊断没有新增策略开关；整版尚未提交只在精确目标暂存tree且无其他跟踪变化时，按 README_INSTALL.md 逆向 E04 补丁回到上述基准。已提交则在确认该提交仅为E04且无后续未审查修改后用 git revert。逆向会恢复已知归属缺陷，禁止盲目回退。E03/E03R、Adaptive及R182F/G未合入本版。
+
+[E05 — historical ballot provenance and stance attribution / engineering-only]
+Base tree: f2175a0a7d8a25ed8e3b9382924742f4235522f0 (E04.1). Target and exact file hashes are in the release MANIFEST.json. No configuration, model, SDK, card assets or skill policy changes. Historical ballot evidence now requires a prior unambiguous host settlement and non-conflicting received ballot. Malformed/contradictory receipts remain unknown; no inference of missing ballots. Public vote intent excludes narrow third-person attribution and explicit cancellation cases. Literal historical ballot contradictions in our villager's outgoing speech emit [VILLAGER-BALLOT-FACT-MISMATCH] (diagnostic only); original speech and plan remain unchanged by this check. Two candidate auto-rewriters were rejected after old wins turned into losses; do not enable them. This does not guarantee correct natural-language interpretations or all-state strategic dominance.
+Rollback before commit: only with HEAD tree equal to the E04.1 base, staged tree equal to E05 target, and no unstaged tracked modifications, apply release UPDATE_FROM_E04_1.patch with git apply --check --reverse --index, then git apply --reverse --index, verify index equals base. After committing, use a normal reviewed git revert of the exact E05 commit, not reset --hard or force-push. Do not overwrite unrelated changes. No automatic deployment.
+
+[E06 - local model preparation efficiency and expired dispatch / engineering-only]
+Base tree: 54087d551601b7adf2adf22631a29a1a1586a826 (E05). Exact target tree in E06 MANIFEST.json. The optional static prompt cache (WEREWOLF_E06_PROMPT_CACHE=on by default) uses the verified SDK 0.0.4 / LangChain 0.0.291 native template constructor and formatter. Any value other than on, unknown implementation or unrecognized call shape uses the original SDK path. Only fixed templates and variable-name keys are cached; no game history, generated text or private role data. Set WEREWOLF_E06_PROMPT_CACHE=off to disable this optimization independently. Shared Bayesian factors are evaluated once per world for the two existing strengths; arithmetic and weights are unchanged. Worker deadline protection skips only a call whose worker has not started before the existing deadline. Already-started calls retain slots until completion. No change to provider client, requests, retry limits, model, role policy or deadline budget. LLM-PREP logs local wrapper preparation time and prompt lengths only; LATE-DISCARDED adds worker duration, overrun and dispatch_skipped. This is not total role preparation time or vendor latency. No E03R retry hook, prompt shortening or real provider benchmark. Native test runtime Linux CPython 3.9.25 / OpenAI 1.78.1 / HTTPX 0.28.1 / SDK 0.0.4; production CPython 3.9.21 / OpenAI 2.48.0 not reproduced. Windows install test remains required.
+Rollback: before commit only if HEAD tree equals exact E05 base, staged tree equals E06 target, and no unstaged tracked changes exist. Use git apply --check --reverse --index UPDATE_FROM_E05.patch, then git apply --reverse --index UPDATE_FROM_E05.patch, verify staged tree equals E05. After commit review exact E06 commit and parent and use normal git revert, never force push or hard reset. No automatic deployment or unrelated changes. See README_INSTALL.md.
+
+[E07-S.1 - witch draft privacy plus waiter/dispatch boundary / engineering-only]
+The E07-S witch privacy repair is retained byte-for-byte. The E06 worker guard additionally serializes admission against the caller's timeout decision. A worker not yet admitted cannot enter the model call after the waiter marks timeout, including an equal or coarse monotonic-clock tick. A call admitted before that decision is never cancelled; both slots are released only on worker completion. The admission lock is never held across model execution. Original time budgets, SDK, provider, retry policy, Prompt, model, role decisions and production settings remain unchanged. LATE-DISCARDED retains the original actual-overrun diagnostic and also records a discard at the wait/dispatch boundary. This is a local admission guarantee, not proof of provider cancellation or real-time socket dispatch.
+Base: E06 tree 652110a92836b7c8ea1c9cdb9511d4f729978912, commit f5bd710b1d4bf4ffc58b95349e36949fbf87250b. The old E07-S staged tree 71c80a3356ae99db15d9762c7ab59dab3f6faeef may resume using the exact transition patch. New target is in MANIFEST.json. No new environment variables or separate rollback switches. Before commit, with exact E06 HEAD, exact new staged tree and no unstaged tracked changes, use reverse precheck and apply of UPDATE_FROM_E06.patch, then verify E06 tree. If the old E07-S staged tree is still present, only its original full patch may be reversed. After commit, review exact E06 parent and normal git revert, never reset --hard or force-push. Reverting restores both known defects. Do not use Windows installation results as a substitute for the required Linux Python 3.9.25 validation; production stays Python 3.9.
+
+
+================ E08 证据与规则可靠性 ================
+正式工作基线 E07-S.1；不含 R18.3-A A1 否决候选，不增加环境开关，不改变药物、模型参数、投票权重及调度。
+修复范围：public_evidence.py 对预言家本人明确、已完成、重复同一目标的简写报验作窄语法提取，并拒绝二选一式不确定结果；公开报验仍只是一条主张。shared_strategy.py 仅在主持人连续结算已证实完整存活名单且正常继续白天、本人存活时，将三/四人残局的模型提示限定为一狼，遇硬事实冲突提示核对；不全局重写身份概率/CSP世界。
+回退前保留现场和原实战日志，不擅自修改环境变量。新包 ROLLBACK_E08.ps1 仅处理精确 E07-S.1 HEAD 下 E08 暂存树或精确 E08 单父提交且工作区干净的回退，已提交回退使用普通 git revert，不自动推送。成功后核验恢复原 E07-S.1 tree；如需恢复线上版本，审查后普通推送并重新部署。禁止 reset --hard、覆盖未知文件、force-push。回退会重新暴露本次已修复的报验与人数提示缺陷。
+
+
+================ E09 / E09.4 公开证据归属 ================
+E08 tree b5d500c183b073d9f32c4d98bc5bbe3c1972b42d -> E09 tree 12d69067f121b0ddf9d6b773b812349e37dbeb36。E09 修复明确主语及他人报验/票向归属，修改 public_evidence.py 和 vote_utils.py；E09.4 仅修复安装工具链。没有新增策略开关。精确回退使用原 E09.4 发布包及其中 E09.4_ROLLBACK_GUIDE.txt，提交前按已知暂存树反向补丁、提交后普通 revert；不自动推送或部署。
+
+================ E10 决策投票一致性 ================
+E09 tree 12d69067f121b0ddf9d6b773b812349e37dbeb36 -> E10 tree 4a7377c4a2eb61fe8a3cefa68e199a3b7ad51a16；E10 实际提交 742ee77fbf1e70ff0f980ea25fba960a12cb4144。仅原弱兜底、模型无合法答案、原无主票、风险分零等条件下使用本轮公开暂定焦点；不覆盖合法模型票。无新增开关。回退使用原 E10 安装包 RUN_E10_ROLLBACK.ps1，在精确状态下反向补丁或普通 revert；恢复 E09 后另行审查推送/部署。R2强制保暂定票、A2拒票等失败候选未合入。
+
+================ E11 / VSI-P3 首日对跳证据一致性（工程版） ================
+基线 E10 commit 742ee77fbf1e70ff0f980ea25fba960a12cb4144，tree 4a7377c4a2eb61fe8a3cefa68e199a3b7ad51a16。目标 tree 与精确补丁/指纹见 E11 MANIFEST.json。
+范围：仅平民首日已见开夜通知、可信自身座位、两个存活自报预言家各有一条明确不同或同一目标报验、无退水/第三来源的受限对跳视图。简写识别只在角色本地显式启用，所有报验仍是未证实玩家声明。快速发言/投票、后到对跳旧归票依据复核、超时兜底及已有模型路径共享该视图；共享 Bayes/CSP 未直接改写，模型获提示勿依据旧单声明认证身份。不添加环境变量，不改变调用点、deadline、私有信息或其他角色解析。可能恢复原快路径绕过的现有模型调用，不能保证单局模型次数不增。第一天以外、复杂多跳、退水及不完整信息的扩展尚未解决；P4跨轮记录因两组旧胜转败否决。A2冷启动修复未进入本版。
+回退：无独立新开关，不要虚构配置或关闭现有安全保护。使用 E11 原包 RUN_E11_ROLLBACK.ps1：精确 E10 HEAD 下已知暂存完整/部分补丁则反向恢复；精确 E11 单父提交则普通 git revert；不自动推送。必须核对恢复 tree 为 E10，保留未知修改，不 reset --hard、clean 或 force push。若已推送且确需线上回退，审核普通 revert 后正常推送并在魔搭重新部署。回退将恢复首日漏识别及错误快路径的已知缺陷。E11 仅为工程非退化候选，不是已经证明线上战略胜率提升的版本。
+
+
+================ BT5R-MIN1 公开模型输出最小防御（安全候选） ================
+范围：app.py 的公开 discuss 模型返回交接处，调用 public_reply_guard.py。技术控制话语、协议标记、异常控制字符、超长输出或独立机器标识符命中已知规则时，拒绝该模型返回，使用原角色已有失败回退；不拦截玩家输入，不改投票/技能/狼夜聊模型返回，不新增模型请求。
+环境变量：无新增；无独立关闭开关。保持所有既有生产配置，不改变模型、API Key、预算、Worker、依赖或 Dockerfile。FAST-VOTE、完整 LGR 均不在本包。
+回退：尚未提交时，在同一个安装包目录运行 min1_install.py --repo <仓库路径> --mode rollback，仅在 HEAD 为已验证的 BT5R 基线、暂存树及工作文件精确等于 MIN1 目标时允许反向补丁；成功后核对实际基线 tree。不会自动提交、推送、部署。已提交后不要运行此未提交回退入口；先核对实际提交及父 tree，再由负责人批准普通 git revert 及重新部署。保留未知修改，不强制重置。
+证据：双 Linux CPython 3.9.21/3.9.25 + SDK 0.0.4 + OpenAI 2.48.0，各378主测试+259子测试、零失败/跳过；历史正常发言不变，已知异常回放触发回退；规则与异质对手配对均零旧胜转败。未证明线上胜率提升、全面语言攻击免疫或完整 LGR 安全；普通技术词汇可能误拦截，未覆盖新型语义攻击。保留日志并按实际对局复核。
